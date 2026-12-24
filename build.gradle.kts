@@ -20,7 +20,7 @@ gradle.buildFinished {
       run("git", "config", "user.name", "CI")
       run("git", "add", "ci-error.txt")
       run("git", "commit", "-m", "CI error log [skip ci]")
-      run("git", "push", "origin", "+HEAD:ci-error")
+      run("git", "push", "origin", "+HEAD:refs/heads/ci-error")
     } catch (e: Exception) { println("ci-error push failed: " + e.message) }
   }
 }
