@@ -8,7 +8,7 @@ plugins {
 }
 
 gradle.buildFinished {
-  val failure = buildResult.failure
+  val failure = this.failure
   if (failure != null && System.getenv("GITHUB_ACTIONS") == "true") {
     try {
       val log = java.io.File(rootDir, "ci-error.txt")
