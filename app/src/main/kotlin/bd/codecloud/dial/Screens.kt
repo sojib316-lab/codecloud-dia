@@ -287,14 +287,14 @@ fun HistoryTab(prefs: Prefs, favorites: Set<String>, onCall: (String) -> Unit) {
                     )
                 }
             }
-            grouped.forEach { (day, items) ->
+            grouped.forEach { (day, rows) ->
                 item {
                     Text(
                         day, color = Blue, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                     )
                 }
-                items(items) { item -> HistoryRow(item) { onCall(item.number) } }
+                items(rows) { item -> HistoryRow(item) { onCall(item.number) } }
             }
         }
     }
@@ -542,7 +542,7 @@ fun ContactsTab(favorites: Set<String>, onToggleFav: (String) -> Unit, onCall: (
     val headerIndex = remember(grouped) {
         val map = mutableMapOf<String, Int>()
         var idx = 0
-        grouped.forEach { (letter, items) -> map[letter] = idx; idx += 1 + items.size }
+        grouped.forEach { (letter, rows) -> map[letter] = idx; idx += 1 + items.size }
         map
     }
 
@@ -568,14 +568,14 @@ fun ContactsTab(favorites: Set<String>, onToggleFav: (String) -> Unit, onCall: (
                 if (shown.isEmpty()) {
                     item { Text("কন্টাক্ট পাওয়া যায়নি", color = Color.Gray, modifier = Modifier.padding(24.dp)) }
                 }
-                grouped.forEach { (letter, items) ->
+                grouped.forEach { (letter, rows) ->
                     item {
                         Text(
                             letter, color = Blue, fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                         )
                     }
-                    items(items) { c ->
+                    items(rows) { c ->
                         Row(
                             Modifier.fillMaxWidth().clickable { onCall(c.number) }
                                 .padding(horizontal = 16.dp, vertical = 7.dp),
