@@ -1,5 +1,6 @@
 package com.example.data.local.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
@@ -68,6 +69,6 @@ data class AppSettingsEntity(
     val echoCancellationEnabled: Boolean = true,
     val registrationExpiresSeconds: Int = 600,
     val stunServer: String = "",
-    val askBeforeCall: Boolean = true,
-    val defaultCallMode: String = "SIP"
+    @ColumnInfo(defaultValue = "1") val askBeforeCall: Boolean = true,
+    @ColumnInfo(defaultValue = "'SIP'") val defaultCallMode: String = "SIP"
 )
