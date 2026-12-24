@@ -1,0 +1,6 @@
+{
+  "name": "CodeCloud.BD Dial",
+  "description": "SIM + SIP calling app with Ask Before Call, contacts, call history and provider balance.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

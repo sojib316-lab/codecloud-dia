@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">CodeCloud.BD Dial</string>
+    <string name="app_tagline">SIM + SIP Calling</string>
+    <string name="notification_channel_service_name">SIP Connection Service</string>
+    <string name="notification_channel_service_desc">Keeps SIP registration active for incoming and outgoing VoIP calls</string>
+    <string name="notification_channel_incoming_call_name">Incoming Calls</string>
+    <string name="notification_channel_incoming_call_desc">Full-screen alerts and ringtone notifications for incoming SIP calls</string>
+    <string name="notification_channel_active_call_name">Ongoing Calls</string>
+    <string name="notification_channel_active_call_desc">Controls and status for active SIP audio calls</string>
+    <string name="notification_channel_missed_call_name">Missed Calls</string>
+    <string name="notification_channel_missed_call_desc">Notifications for missed incoming SIP calls</string>
+</resources>
