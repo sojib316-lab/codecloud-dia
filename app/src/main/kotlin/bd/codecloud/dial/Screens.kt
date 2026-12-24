@@ -542,7 +542,7 @@ fun ContactsTab(favorites: Set<String>, onToggleFav: (String) -> Unit, onCall: (
     val headerIndex = remember(grouped) {
         val map = mutableMapOf<String, Int>()
         var idx = 0
-        grouped.forEach { (letter, rows) -> map[letter] = idx; idx += 1 + items.size }
+        grouped.forEach { (letter, rows) -> map[letter] = idx; idx += 1 + rows.size }
         map
     }
 
@@ -864,6 +864,7 @@ fun AccountFormDialog(initial: SipAccount?, onDismiss: () -> Unit, onSave: (SipA
                             ratePerMinute = (rate.toIntOrNull() ?: 30) / 100.0
                         )
                     )
+                }
             ) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
