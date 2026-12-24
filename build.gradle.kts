@@ -6,3 +6,21 @@ plugins {
   alias(libs.plugins.secrets) apply false
   alias(libs.plugins.google.services) apply false
 }
+
+gradle.buildFinished {
+  val failure = buildResult.failure
+  if (failure != null && System.getenv("GITHUB_ACTIONS") == "true") {
+    try {
+      val log = java.io.File(rootDir, "ci-error.txt")
+      val sw = java.io.StringWriter()
+      failure.printStackTrace(java.io.PrintWriter(sw))
+      log.writeText(sw.toString().take(60000))
+      fun run(vararg cmd: String) { ProcessBuilder(*cmd).directory(rootDir).redirectErrorStream(true).start().waitFor() }
+      run("git", "config", "user.email", "ci@codecloud.bd")
+      run("git", "config", "user.name", "CI")
+      run("git", "add", "ci-error.txt")
+      run("git", "commit", "-m", "CI error log [skip ci]")
+      run("git", "push", "origin", "HEAD:ci-error")
+    } catch (e: Exception) { println("ci-error push failed: " + e.message) }
+  }
+}
