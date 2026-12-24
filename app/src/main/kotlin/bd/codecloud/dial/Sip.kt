@@ -25,6 +25,9 @@ object Sip {
     val regState = MutableStateFlow(RegState.OFFLINE)
     val regMessage = MutableStateFlow("")
     val callUi = MutableStateFlow(CallUi())
+    var onCallEnded: ((number: String, incoming: Boolean, connected: Boolean, durationSec: Long) -> Unit)? = null
+    private var lastIncoming = false
+    private var lastConnectedAt = 0L
 
     private var core: Core? = null
     private val handler = Handler(Looper.getMainLooper())
@@ -50,15 +53,18 @@ object Sip {
             val number = call.remoteAddress?.username ?: call.remoteAddress?.asStringUriOnly() ?: ""
             when (state) {
                 Call.State.IncomingReceived -> {
+                    lastIncoming = true; lastConnectedAt = 0L
                     callUi.value = CallUi(active = true, incoming = true, number = number)
                 }
                 Call.State.OutgoingInit, Call.State.OutgoingProgress,
                 Call.State.OutgoingRinging, Call.State.OutgoingEarlyMedia -> {
                     if (!callUi.value.active) {
+                        lastIncoming = false; lastConnectedAt = 0L
                         callUi.value = CallUi(active = true, incoming = false, number = number)
                     }
                 }
                 Call.State.Connected, Call.State.StreamsRunning -> {
+                    if (lastConnectedAt == 0L) lastConnectedAt = System.currentTimeMillis()
                     val prev = callUi.value
                     callUi.value = prev.copy(
                         active = true,
@@ -68,6 +74,15 @@ object Sip {
                     )
                 }
                 Call.State.End, Call.State.Released, Call.State.Error -> {
+                    val prev = callUi.value
+                    if (prev.active) {
+                        val dur = if (lastConnectedAt > 0)
+                            (System.currentTimeMillis() - lastConnectedAt) / 1000 else 0L
+                        runCatching {
+                            onCallEnded?.invoke(prev.number, lastIncoming, lastConnectedAt > 0, dur)
+                        }
+                    }
+                    lastConnectedAt = 0L
                     callUi.value = CallUi()
                 }
                 else -> Unit
@@ -80,7 +95,7 @@ object Sip {
         val factory = Factory.instance()
         factory.setLogCollectionPath(context.filesDir.absolutePath)
         val created = factory.createCore(null, null, context.applicationContext)
-        created.setUserAgent("CodeCloudBDDial", "1.1.0")
+        created.setUserAgent("CodeCloud.BD Dial", "1.1.0")
         created.isNetworkReachable = true
         runCatching {
             val wanted = listOf("opus", "g729", "pcmu", "pcma", "gsm", "speex", "ilbc")
@@ -108,7 +123,43 @@ object Sip {
         handler.post(runnable)
     }
 
-    /** server like "sip.example.com" or "sip.example.com:5060"; transport: UDP/TCP/TLS */
+    /** Register every account; [activeId] becomes the default for outgoing calls. */
+    fun registerAll(context: Context, accounts: List<SipAccount>, activeId: String) {
+        val c = ensureCore(context)
+        if (accounts.isEmpty()) { regState.value = RegState.OFFLINE; return }
+        regState.value = RegState.REGISTERING
+        runCatching {
+            c.accountList.toList().forEach { c.removeAccount(it) }
+            c.clearAllAuthInfo()
+            var active: org.linphone.core.Account? = null
+            for (acc in accounts) {
+                if (acc.host.isEmpty() || acc.username.isBlank()) continue
+                c.addAuthInfo(Factory.instance().createAuthInfo(
+                    acc.username.trim(), null, acc.password, null, null, acc.host))
+                val params = c.createAccountParams()
+                params.identityAddress = c.interpretUrl("sip:${acc.username.trim()}@${acc.host}")
+                val serverAddress = c.interpretUrl("sip:${acc.server.trim().removePrefix("sip:").removePrefix("sips:").substringBefore("/")}")
+                if (serverAddress != null) {
+                    serverAddress.transport = when (acc.transport.uppercase()) {
+                        "TCP" -> TransportType.Tcp
+                        "TLS" -> TransportType.Tls
+                        else -> TransportType.Udp
+                    }
+                    params.serverAddress = serverAddress
+                }
+                params.isRegisterEnabled = true
+                params.expires = 3600
+                val account = c.createAccount(params)
+                c.addAccount(account)
+                if (acc.id == activeId || active == null) active = account
+            }
+            if (active != null) c.defaultAccount = active
+        }.onFailure {
+            regState.value = RegState.FAILED
+            regMessage.value = it.message ?: "Registration failed"
+        }
+    }
+
     fun register(context: Context, server: String, username: String, password: String, transport: String) {
         val c = ensureCore(context)
         val host = server.trim().removePrefix("sip:").removePrefix("sips:").substringBefore("/")
@@ -191,12 +242,17 @@ object Sip {
             val call = c.currentCall
             if (call != null) call.terminate() else c.terminateAllCalls()
         }
-        callUi.value = CallUi()
     }
 
     fun setMic(enabled: Boolean) {
         runCatching { core?.isMicEnabled = enabled }
     }
+
+    fun setHold(hold: Boolean) {
+        runCatching { if (hold) core?.currentCall?.pause() else core?.currentCall?.resume() }
+    }
+
+    fun codecLabel(): String = "G.729 / Opus / G.711"
 
     fun sendDtmf(digit: Char) {
         runCatching { core?.currentCall?.sendDtmf(digit) }
