@@ -66,10 +66,11 @@ object ProviderBalanceFetcher {
                 cookies.cookieStore.cookies.takeIf { it.isNotEmpty() }?.let {
                     conn.setRequestProperty("Cookie", it.joinToString("; ") { c -> "${c.name}=${c.value}" })
                 }
-                if (body != null) {
+                val currentBody = body
+                if (currentBody != null) {
                     conn.requestMethod = "POST"; conn.doOutput = true
                     conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-                    conn.outputStream.use { it.write(body.toByteArray()) }
+                    conn.outputStream.use { it.write(currentBody.toByteArray()) }
                 }
                 conn.headerFields["Set-Cookie"]?.forEach { h ->
                     runCatching { cookies.cookieStore.add(URL(current).toURI(), java.net.HttpCookie.parse(h).first()) }
