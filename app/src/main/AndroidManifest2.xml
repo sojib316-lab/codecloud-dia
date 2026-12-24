@@ -14,7 +14,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
 
     <application
-        android:name=".DialApplication"
+        android:name="bd.codecloud.dial.DialApplication"
         android:allowBackup="true"
         android:icon="@drawable/ic_launcher"
         android:label="CodeCloud.BD Dial"
@@ -24,7 +24,7 @@
         android:usesCleartextTraffic="true">
 
         <activity
-            android:name=".MainActivity"
+            android:name="bd.codecloud.dial.MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
             android:configChanges="orientation|screenSize|keyboardHidden">
