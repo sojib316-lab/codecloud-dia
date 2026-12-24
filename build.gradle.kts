@@ -14,7 +14,7 @@ gradle.buildFinished {
       val log = java.io.File(rootDir, "ci-error.txt")
       val sw = java.io.StringWriter()
       failure.printStackTrace(java.io.PrintWriter(sw))
-      log.writeText(sw.toString().take(60000))
+      log.writeText(sw.toString().take(60000)); var c: Throwable? = failure; while (c != null) { println("::error::CIERR " + c.message); c = c.cause }
       fun run(vararg cmd: String) { ProcessBuilder(*cmd).directory(rootDir).redirectErrorStream(true).start().waitFor() }
       run("git", "config", "user.email", "ci@codecloud.bd")
       run("git", "config", "user.name", "CI")
