@@ -146,7 +146,7 @@ object Sip {
     var currentRecordFile: java.io.File? = null
         private set
 
-    fun startRecording(): Boolean = runCatching { core?.currentCall?.startRecording() == true }.getOrDefault(false)
+    fun startRecording(): Boolean = runCatching { core?.currentCall?.also { it.startRecording() } != null }.getOrDefault(false)
     fun stopRecording() { runCatching { core?.currentCall?.stopRecording() } }
 
     /** Register every account; [activeId] becomes the default for outgoing calls. */
