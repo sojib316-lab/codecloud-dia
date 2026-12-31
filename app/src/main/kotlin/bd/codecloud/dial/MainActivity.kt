@@ -24,7 +24,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.History
@@ -125,13 +126,15 @@ fun DialApp(initialNumber: String) {
     }
     MaterialTheme(
         colorScheme = if (dark) darkColorScheme(
-            primary = Color(0xFF4FC3F7), background = Color(0xFF0E1420),
-            surface = Color(0xFF182233), onBackground = Color(0xFFECEFF1),
-            onSurface = Color(0xFFECEFF1)
+            primary = Color(0xFFE3B341), onPrimary = Color(0xFF0A1628),
+            secondary = Color(0xFFC9A227), background = Color(0xFF0A1628),
+            surface = Color(0xFF13263F), onBackground = Color(0xFFF5EFE0),
+            onSurface = Color(0xFFF5EFE0)
         ) else lightColorScheme(
-            primary = Color(0xFF1565C0), background = Color(0xFFF6F9FC),
-            surface = Color.White, onBackground = Color(0xFF10202E),
-            onSurface = Color(0xFF10202E)
+            primary = Color(0xFF0F2340), onPrimary = Color(0xFFF5EFE0),
+            secondary = Color(0xFFC9A227), background = Color(0xFFF7F3E8),
+            surface = Color.White, onBackground = Color(0xFF0F2340),
+            onSurface = Color(0xFF0F2340)
         )
     ) {
         App(prefs, initialNumber, themeMode) { mode ->
@@ -148,6 +151,7 @@ fun App(prefs: Prefs, initialNumber: String, themeMode: Int, onTheme: (Int) -> U
     var askNumber by remember { mutableStateOf<String?>(null) }
     var favorites by remember { mutableStateOf(prefs.favorites) }
     var accountsVersion by remember { mutableIntStateOf(0) }
+    var overlay by remember { mutableStateOf<String?>(null) } // settings | accounts
     var splash by remember { mutableStateOf(true) }
     val regState by Sip.regState.collectAsState()
     val sipCall by Sip.callUi.collectAsState()
@@ -161,8 +165,8 @@ fun App(prefs: Prefs, initialNumber: String, themeMode: Int, onTheme: (Int) -> U
         if (useSip) {
             val account = prefs.activeAccount()
             if (account == null) {
-                Toast.makeText(context, "আগে Balances থেকে SIP account যোগ কর", Toast.LENGTH_LONG).show()
-                tab = 3
+                Toast.makeText(context, "আগে Settings থেকে SIP account যোগ কর", Toast.LENGTH_LONG).show()
+                overlay = "accounts"
                 return
             }
             if (!Sip.call(context, number, account.server)) {
@@ -172,7 +176,7 @@ fun App(prefs: Prefs, initialNumber: String, themeMode: Int, onTheme: (Int) -> U
             if (!SimCalls.isDefaultDialer(context)) {
                 Toast.makeText(
                     context,
-                    "SIM কল অ্যাপের ভেতরে পেতে CodeCloud.BD Dial-কে default dialer কর",
+                    "SIM কল অ্যাপের ভেতরে পেতে Dristy Dialer-কে default dialer কর",
                     Toast.LENGTH_LONG
                 ).show()
             }
@@ -188,7 +192,7 @@ fun App(prefs: Prefs, initialNumber: String, themeMode: Int, onTheme: (Int) -> U
     if (splash) {
         Box(
             Modifier.fillMaxSize().background(
-                Brush.verticalGradient(listOf(Color(0xFF0D47A1), Color(0xFF00897B)))
+                Brush.verticalGradient(listOf(Color(0xFF0A1628), Color(0xFF0F2340)))
             ),
             contentAlignment = Alignment.Center
         ) {
@@ -196,21 +200,23 @@ fun App(prefs: Prefs, initialNumber: String, themeMode: Int, onTheme: (Int) -> U
                 Box(
                     Modifier.size(92.dp).clip(CircleShape).background(Color.White),
                     contentAlignment = Alignment.Center
-                ) { Icon(Icons.Filled.Phone, null, tint = Color(0xFF1565C0), modifier = Modifier.size(48.dp)) }
+                ) { Icon(Icons.Filled.Phone, null, tint = Color(0xFFC9A227), modifier = Modifier.size(48.dp)) }
                 Spacer(Modifier.size(16.dp))
-                Text("CodeCloud.BD Dial", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                Text("SIM + SIP Calling", color = Color(0xFFB3E5FC), fontSize = 14.sp)
+                Text("Dristy Dialer", color = Color(0xFFE3B341), fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                Text("SIM + SIP Calling • by CodeCloud.BD", color = Color(0xFFF5EFE0), fontSize = 14.sp)
+                Spacer(Modifier.size(10.dp))
+                Text("Developed By: Sojib Khan", color = Color(0xFFC9A227), fontSize = 12.sp)
             }
         }
         return
     }
 
     if (sipCall.active) {
-        SipCallScreen(sipCall)
+        SipCallScreen(sipCall, prefs)
         return
     }
     if (simCall.active) {
-        SimCallScreen(simCall)
+        SimCallScreen(simCall, prefs)
         return
     }
 
@@ -225,13 +231,13 @@ fun App(prefs: Prefs, initialNumber: String, themeMode: Int, onTheme: (Int) -> U
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            "CodeCloud.BD ",
-                            fontWeight = FontWeight.Bold, fontSize = 21.sp,
-                            color = Color(0xFF00897B)
+                            "Dristy ",
+                            fontWeight = FontWeight.Bold, fontSize = 22.sp,
+                            color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(
-                            "Dial", fontWeight = FontWeight.Bold, fontSize = 21.sp,
-                            color = MaterialTheme.colorScheme.primary
+                            "Dialer", fontWeight = FontWeight.Bold, fontSize = 22.sp,
+                            color = Color(0xFFC9A227)
                         )
                     }
                     Text(
@@ -244,6 +250,7 @@ fun App(prefs: Prefs, initialNumber: String, themeMode: Int, onTheme: (Int) -> U
                         fontSize = 11.sp,
                         color = if (regState == RegState.REGISTERED) Color(0xFF2E7D32) else Color.Gray
                     )
+                    Text("by CodeCloud.BD", fontSize = 10.sp, color = Color(0xFFC9A227))
                 }
                 if (prefs.headerImage.isNotBlank()) {
                     AsyncImage(
@@ -256,8 +263,8 @@ fun App(prefs: Prefs, initialNumber: String, themeMode: Int, onTheme: (Int) -> U
                 // Green balance pill like reference
                 Row(
                     Modifier.clip(RoundedCornerShape(50))
-                        .background(Brush.horizontalGradient(listOf(Color(0xFF00ACC1), Color(0xFF00C853))))
-                        .clickable { tab = 3 }
+                        .background(Brush.horizontalGradient(listOf(Color(0xFF0F2340), Color(0xFFC9A227))))
+                        .clickable { overlay = "accounts" }
                         .padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -270,6 +277,13 @@ fun App(prefs: Prefs, initialNumber: String, themeMode: Int, onTheme: (Int) -> U
                         color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold
                     )
                 }
+                Spacer(Modifier.size(6.dp))
+                Box(
+                    Modifier.size(40.dp).clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surface)
+                        .clickable { overlay = "settings" },
+                    contentAlignment = Alignment.Center
+                ) { Icon(Icons.Filled.Settings, "Settings", tint = Color(0xFFC9A227)) }
             }
         },
         bottomBar = {
@@ -281,25 +295,49 @@ fun App(prefs: Prefs, initialNumber: String, themeMode: Int, onTheme: (Int) -> U
                         .background(MaterialTheme.colorScheme.surface).padding(top = 2.dp)
                 )
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                    NavigationBarItem(tab == 0, { tab = 0 }, { Icon(Icons.Filled.History, null) }, label = { Text("History") })
-                    NavigationBarItem(tab == 1, { tab = 1 }, { Icon(Icons.Filled.Dialpad, null) }, label = { Text("Dial") })
-                    NavigationBarItem(tab == 2, { tab = 2 }, { Icon(Icons.Filled.Contacts, null) }, label = { Text("Contacts") })
-                    NavigationBarItem(tab == 3, { tab = 3 }, { Icon(Icons.Filled.AccountBalanceWallet, null) }, label = { Text("Balances") })
-                    NavigationBarItem(tab == 4, { tab = 4 }, { Icon(Icons.Filled.Settings, null) }, label = { Text("Settings") })
+                    NavigationBarItem(tab == 0 && overlay == null, { tab = 0; overlay = null }, { Icon(Icons.Filled.History, null) }, label = { Text("History") })
+                    NavigationBarItem(tab == 1 && overlay == null, { tab = 1; overlay = null }, { Icon(Icons.Filled.Contacts, null) }, label = { Text("Contacts") })
+                    NavigationBarItem(tab == 2 && overlay == null, { tab = 2; overlay = null }, { Icon(Icons.Filled.Dialpad, null) }, label = { Text("Keypad") })
+                    NavigationBarItem(tab == 3 && overlay == null, { tab = 3; overlay = null }, { Icon(Icons.Filled.FiberManualRecord, null) }, label = { Text("Recordings") })
                 }
             }
         }
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
-            when (tab) {
-                0 -> HistoryTab(prefs, favorites) { requestCall(it) }
-                1 -> DialerTab(dialNumber, { dialNumber = it }) { requestCall(dialNumber) }
-                2 -> ContactsTab(favorites, { num ->
-                    favorites = if (num in favorites) favorites - num else favorites + num
-                    prefs.favorites = favorites
-                }) { requestCall(it) }
-                3 -> BalancesTab(prefs) { accountsVersion++ }
-                else -> SettingsTab(prefs, themeMode, onTheme) { accountsVersion++ }
+            when (overlay) {
+                "settings" -> Column(Modifier.fillMaxSize()) {
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 8.dp)) {
+                        Box(Modifier.size(40.dp).clip(CircleShape).clickable { overlay = null },
+                            contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.ArrowBack, "Back", tint = Color(0xFFC9A227))
+                        }
+                        Text("Settings", fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                    }
+                    SettingsTab(prefs, themeMode, onTheme, { overlay = "accounts" }) { accountsVersion++ }
+                }
+                "accounts" -> Column(Modifier.fillMaxSize()) {
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 8.dp)) {
+                        Box(Modifier.size(40.dp).clip(CircleShape).clickable { overlay = "settings" },
+                            contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.ArrowBack, "Back", tint = Color(0xFFC9A227))
+                        }
+                        Text("SIP Accounts & Balance", fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                    }
+                    BalancesTab(prefs) { accountsVersion++ }
+                }
+                else -> when (tab) {
+                    0 -> HistoryTab(prefs, favorites) { requestCall(it) }
+                    1 -> ContactsTab(favorites, { num ->
+                        favorites = if (num in favorites) favorites - num else favorites + num
+                        prefs.favorites = favorites
+                    }) { requestCall(it) }
+                    2 -> DialerTab(dialNumber, { dialNumber = it }) { useSip ->
+                        placeCall(dialNumber, useSip)
+                    }
+                    else -> RecordingsTab()
+                }
             }
         }
     }

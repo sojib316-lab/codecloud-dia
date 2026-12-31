@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">CodeCloud.BD Dial</string>
+    <string name="app_name">Dristy Dialer</string>
     <string name="app_tagline">SIM + SIP Calling</string>
     <string name="notification_channel_service_name">SIP Connection Service</string>
     <string name="notification_channel_service_desc">Keeps SIP registration active for incoming and outgoing VoIP calls</string>

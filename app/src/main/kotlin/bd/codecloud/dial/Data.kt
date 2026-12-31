@@ -25,6 +25,8 @@ data class SipAccount(
     val username: String = "",
     val password: String = "",
     val transport: String = "UDP",
+    val port: Int = 5060,
+    val codec: String = "Auto",
     val portalUrl: String = "",
     val ratePerMinute: Double = 0.30,
     val balance: Double? = null,
@@ -35,15 +37,19 @@ data class SipAccount(
     val minutes: Int? get() = balance?.let { if (ratePerMinute > 0) (it / ratePerMinute).toInt() else null }
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id); put("name", name); put("server", server); put("username", username)
-        put("password", password); put("transport", transport); put("portalUrl", portalUrl)
+        put("password", PasswordCipher.encrypt(password)); put("transport", transport)
+        put("port", port); put("codec", codec); put("portalUrl", portalUrl)
         put("rate", ratePerMinute); put("balance", balance ?: JSONObject.NULL); put("balanceAt", balanceAt)
     }
     companion object {
         fun fromJson(o: JSONObject) = SipAccount(
             id = o.optString("id", UUID.randomUUID().toString()),
             name = o.optString("name"), server = o.optString("server"),
-            username = o.optString("username"), password = o.optString("password"),
-            transport = o.optString("transport", "UDP"), portalUrl = o.optString("portalUrl"),
+            username = o.optString("username"),
+            password = PasswordCipher.decrypt(o.optString("password")),
+            transport = o.optString("transport", "UDP"),
+            port = o.optInt("port", 5060).takeIf { it in 1..65535 } ?: 5060,
+            codec = o.optString("codec", "Auto"), portalUrl = o.optString("portalUrl"),
             ratePerMinute = o.optDouble("rate", 0.30),
             balance = if (o.isNull("balance")) null else o.optDouble("balance"),
             balanceAt = o.optLong("balanceAt")
@@ -66,10 +72,19 @@ class Prefs(context: Context) {
         get() {
             val raw = sp.getString("accounts", null)
             if (raw != null) {
-                return runCatching {
+                val parsed = runCatching {
                     val arr = JSONArray(raw)
                     List(arr.length()) { SipAccount.fromJson(arr.getJSONObject(it)) }
                 }.getOrDefault(emptyList())
+                // One-time migration: rewrite any legacy plaintext password encrypted.
+                val hasPlain = runCatching {
+                    val arr = JSONArray(raw)
+                    (0 until arr.length()).any {
+                        !PasswordCipher.isEncrypted(arr.getJSONObject(it).optString("password"))
+                    }
+                }.getOrDefault(false)
+                if (hasPlain && parsed.isNotEmpty()) accounts = parsed
+                return parsed
             }
             // migrate single legacy account
             val server = sp.getString("server", "") ?: ""
@@ -107,6 +122,9 @@ class Prefs(context: Context) {
     var favorites: Set<String>
         get() = sp.getStringSet("favorites", emptySet()) ?: emptySet()
         set(v) = sp.edit().putStringSet("favorites", v).apply()
+    var callRecording: Boolean
+        get() = sp.getBoolean("callRecording", false)
+        set(v) = sp.edit().putBoolean("callRecording", v).apply()
     var headerImage: String
         get() = sp.getString("headerImage", "") ?: ""
         set(v) = sp.edit().putString("headerImage", v).apply()
@@ -206,7 +224,7 @@ object BalanceFetcher {
                 val conn = URL(current).openConnection() as HttpURLConnection
                 conn.instanceFollowRedirects = false
                 conn.connectTimeout = 12000; conn.readTimeout = 12000
-                conn.setRequestProperty("User-Agent", "Mozilla/5.0 CodeCloud.BD Dial")
+                conn.setRequestProperty("User-Agent", "Mozilla/5.0 Dristy Dialer")
                 cookies.cookieStore.cookies.takeIf { it.isNotEmpty() }?.let {
                     conn.setRequestProperty("Cookie", it.joinToString("; ") { c -> "${c.name}=${c.value}" })
                 }

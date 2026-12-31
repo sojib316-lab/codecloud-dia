@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.media.AudioManager
+import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.os.Build
 import android.provider.CallLog
@@ -58,6 +59,8 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SimCard
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
@@ -106,11 +109,13 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-val Blue = Color(0xFF1565C0)
-val Teal = Color(0xFF00897B)
+val Blue = Color(0xFF1B3A5F) // navy
+val Teal = Color(0xFFC9A227) // gold accent (legacy name)
+val Gold = Color(0xFFC9A227)
+val Navy = Color(0xFF0F2340)
 val Green = Color(0xFF00A651)
 val MissedRed = Color(0xFFE53935)
-val AvatarBlue = Color(0xFF33587E)
+val AvatarBlue = Color(0xFF0F2340)
 
 @Composable
 fun Avatar(name: String, size: Int = 46) {
@@ -218,7 +223,7 @@ fun HistoryTab(prefs: Prefs, favorites: Set<String>, onCall: (String) -> Unit) {
                 contentAlignment = Alignment.Center
             ) { Icon(Icons.Filled.BarChart, "Stats", tint = Blue) }
             Box(
-                Modifier.size(46.dp).clip(CircleShape).background(Teal)
+                Modifier.size(46.dp).clip(CircleShape).background(Navy)
                     .clickable { imagePicker.launch("image/*") },
                 contentAlignment = Alignment.Center
             ) { Icon(Icons.Filled.Image, "Header image", tint = Color.White) }
@@ -399,7 +404,7 @@ fun HistoryRow(item: HistoryItem, onCall: () -> Unit) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun DialerTab(number: String, onNumber: (String) -> Unit, onCall: () -> Unit) {
+fun DialerTab(number: String, onNumber: (String) -> Unit, onCallDirect: (Boolean) -> Unit) {
     val context = LocalContext.current
     var contacts by remember { mutableStateOf<List<ContactItem>>(emptyList()) }
     var history by remember { mutableStateOf<List<HistoryItem>>(emptyList()) }
@@ -508,11 +513,34 @@ fun DialerTab(number: String, onNumber: (String) -> Unit, onCall: () -> Unit) {
             }
             Spacer(Modifier.height(8.dp))
         }
-        Box(Modifier.fillMaxWidth().padding(bottom = 10.dp), contentAlignment = Alignment.Center) {
+        // Explicit SIM / SIP buttons; other call taps still Ask Before Call.
+        Row(
+            Modifier.fillMaxWidth().padding(bottom = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
             Box(
-                Modifier.size(66.dp).clip(CircleShape).background(Green).clickable { onCall() },
+                Modifier.weight(1f).height(56.dp).clip(RoundedCornerShape(50))
+                    .background(Navy).clickable { onCallDirect(false) },
                 contentAlignment = Alignment.Center
-            ) { Icon(Icons.Filled.Call, "Call", tint = Color.White, modifier = Modifier.size(30.dp)) }
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.SimCard, null, tint = Gold)
+                    Spacer(Modifier.size(8.dp))
+                    Text("SIM Call", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            }
+            Box(
+                Modifier.weight(1f).height(56.dp).clip(RoundedCornerShape(50))
+                    .background(Brush.horizontalGradient(listOf(Navy, Gold)))
+                    .clickable { onCallDirect(true) },
+                contentAlignment = Alignment.Center
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Call, null, tint = Color.White)
+                    Spacer(Modifier.size(8.dp))
+                    Text("SIP Call", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            }
         }
     }
 }
@@ -559,7 +587,7 @@ fun ContactsTab(favorites: Set<String>, onToggleFav: (String) -> Unit, onCall: (
             Chip("★ Favorites", filter == "Favorites") { filter = "Favorites" }
         }
         Text(
-            "Tap the star beside a name to add/remove a favorite in CodeCloud.BD Dial — phone contacts stay unchanged.",
+            "Tap the star beside a name to add/remove a favorite in Dristy Dialer — phone contacts stay unchanged.",
             color = Color.Gray, fontSize = 12.sp,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
         )
@@ -771,15 +799,15 @@ fun BalancesTab(prefs: Prefs, onAccountsChanged: () -> Unit) {
         item {
             Box(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
-                    .background(Brush.horizontalGradient(listOf(Color(0xFF283593), Color(0xFF8E24AA))))
+                    .background(Brush.horizontalGradient(listOf(Color(0xFF0A1628), Color(0xFF0F2340))))
                     .padding(18.dp)
             ) {
                 Column {
-                    Text("✦  DESIGNED & DEVELOPED BY  ✦", color = Color(0xFFB3E5FC), fontSize = 11.sp)
+                    Text("✦  DESIGNED & DEVELOPED BY  ✦", color = Gold, fontSize = 11.sp)
                     Text("Sojib Khan", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        "CodeCloud.BD Dial Developer",
-                        color = Color(0xFFE1BEE7), fontSize = 12.sp
+                        "Dristy Dialer • by CodeCloud.BD",
+                        color = Color(0xFFF5EFE0), fontSize = 12.sp
                     )
                 }
             }
@@ -808,6 +836,8 @@ fun AccountFormDialog(initial: SipAccount?, onDismiss: () -> Unit, onSave: (SipA
     var username by remember { mutableStateOf(initial?.username ?: "") }
     var password by remember { mutableStateOf(initial?.password ?: "") }
     var transport by remember { mutableStateOf(initial?.transport ?: "UDP") }
+    var port by remember { mutableStateOf((initial?.port ?: 5060).toString()) }
+    var codec by remember { mutableStateOf(initial?.codec ?: "Auto") }
     var portal by remember { mutableStateOf(initial?.portalUrl ?: "") }
     var rate by remember { mutableStateOf(((initial?.ratePerMinute ?: 0.30) * 100).toInt().toString()) }
 
@@ -831,6 +861,21 @@ fun AccountFormDialog(initial: SipAccount?, onDismiss: () -> Unit, onSave: (SipA
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("UDP", "TCP", "TLS").forEach { t ->
                             Chip(t, transport == t) { transport = t }
+                        }
+                    }
+                    OutlinedTextField(
+                        port, { port = it.filter { ch -> ch.isDigit() }.take(5) },
+                        label = { Text("SIP port") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("Codec", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf("Auto", "G.729", "Opus", "G.711", "GSM", "Speex", "iLBC").forEach { c ->
+                            Chip(c, codec == c) { codec = c }
                         }
                     }
                     OutlinedTextField(
@@ -860,6 +905,8 @@ fun AccountFormDialog(initial: SipAccount?, onDismiss: () -> Unit, onSave: (SipA
                             name = name.trim().ifBlank { "SIP Account" },
                             server = server.trim(), username = username.trim(),
                             password = password, transport = transport,
+                            port = port.toIntOrNull()?.takeIf { it in 1..65535 } ?: 5060,
+                            codec = codec,
                             portalUrl = portal.trim(),
                             ratePerMinute = (rate.toIntOrNull() ?: 30) / 100.0
                         )
@@ -871,14 +918,110 @@ fun AccountFormDialog(initial: SipAccount?, onDismiss: () -> Unit, onSave: (SipA
     )
 }
 
+/* ---------------- Recordings ---------------- */
+
+@Composable
+fun RecordingsTab() {
+    val context = LocalContext.current
+    var items by remember { mutableStateOf<List<RecordingItem>>(emptyList()) }
+    var playing by remember { mutableStateOf<String?>(null) }
+    var confirmDelete by remember { mutableStateOf<RecordingItem?>(null) }
+    val player = remember { MediaPlayer() }
+    fun reload() { items = Recordings.list(context) }
+    LaunchedEffect(Unit) { reload() }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { runCatching { player.stop() }; runCatching { player.release() } }
+    }
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Text("Recordings", fontSize = 24.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(vertical = 10.dp))
+        Text(
+            "SIP রেকর্ডিংয়ে দুই পাশই থাকে। SIM রেকর্ডিং best-effort — ফোনের সীমাবদ্ধতায় শুধু নিজের দিকের শব্দ আসতে পারে।",
+            color = Color.Gray, fontSize = 12.sp
+        )
+        Spacer(Modifier.height(10.dp))
+        if (items.isEmpty()) {
+            Text("কোনো রেকর্ডিং নাই — Settings থেকে Call Recording চালু কর, বা কলের সময় Record চাপ দে।",
+                color = Color.Gray, modifier = Modifier.padding(vertical = 20.dp))
+        }
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(items) { rec ->
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier.size(48.dp).clip(CircleShape).background(Navy)
+                                .clickable {
+                                    if (playing == rec.file.absolutePath) {
+                                        runCatching { player.stop() }; playing = null
+                                    } else {
+                                        runCatching {
+                                            player.reset()
+                                            player.setDataSource(rec.file.absolutePath)
+                                            player.setOnCompletionListener { playing = null }
+                                            player.prepare(); player.start()
+                                            playing = rec.file.absolutePath
+                                        }.onFailure {
+                                            Toast.makeText(context, "Play হয়নি", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                if (playing == rec.file.absolutePath) Icons.Filled.Stop else Icons.Filled.PlayArrow,
+                                "Play", tint = Gold
+                            )
+                        }
+                        Spacer(Modifier.size(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(rec.title, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                            Text(
+                                "${rec.kind} • " +
+                                    SimpleDateFormat("dd MMM, hh:mm a", Locale.ENGLISH).format(Date(rec.date)) +
+                                    if (rec.durationSec > 0)
+                                        " • ${rec.durationSec / 60}:${"%02d".format(rec.durationSec % 60)}"
+                                    else "",
+                                color = Color.Gray, fontSize = 12.sp
+                            )
+                        }
+                        IconButton(onClick = { confirmDelete = rec }) {
+                            Icon(Icons.Filled.Delete, "Delete", tint = MissedRed)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    confirmDelete?.let { rec ->
+        AlertDialog(
+            onDismissRequest = { confirmDelete = null },
+            title = { Text("রেকর্ডিং মুছবি?") },
+            text = { Text(rec.title) },
+            confirmButton = {
+                Button(onClick = {
+                    if (playing == rec.file.absolutePath) { runCatching { player.stop() }; playing = null }
+                    rec.file.delete(); confirmDelete = null; reload()
+                }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Cancel") } }
+        )
+    }
+}
+
 /* ---------------- Settings ---------------- */
 
 @Composable
-fun SettingsTab(prefs: Prefs, themeMode: Int, onTheme: (Int) -> Unit, onAccountsChanged: () -> Unit) {
+fun SettingsTab(prefs: Prefs, themeMode: Int, onTheme: (Int) -> Unit, onOpenAccounts: () -> Unit, onAccountsChanged: () -> Unit) {
     val context = LocalContext.current
     var ask by remember { mutableStateOf(prefs.askBeforeCall) }
     var defaultSip by remember { mutableStateOf(prefs.defaultSip) }
     var isDefault by remember { mutableStateOf(SimCalls.isDefaultDialer(context)) }
+    var recording by remember { mutableStateOf(prefs.callRecording) }
+    val activeAccount = remember { prefs.activeAccount() }
     LaunchedEffect(Unit) { isDefault = SimCalls.isDefaultDialer(context) }
 
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -912,6 +1055,43 @@ fun SettingsTab(prefs: Prefs, themeMode: Int, onTheme: (Int) -> Unit, onAccounts
                 shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("SIP Accounts & Balance", fontWeight = FontWeight.Bold)
+                    Text(
+                        if (activeAccount == null) "কোনো SIP account নাই — যোগ কর"
+                        else "${activeAccount.username}@${activeAccount.server}:${activeAccount.port}" +
+                            (activeAccount.balance?.let { " • ৳${"%.2f".format(it)} • ${activeAccount.minutes ?: 0} min" } ?: ""),
+                        color = Color.Gray, fontSize = 12.sp
+                    )
+                    Button(onClick = onOpenAccounts) { Text("SIP Accounts / Balance") }
+                }
+            }
+        }
+        item {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Call Recording", fontWeight = FontWeight.Bold)
+                            Text(
+                                "অটো রেকর্ডিং — SIP কলে দুই পাশই রেকর্ড হবে। SIM কলে ফোনের সীমাবদ্ধতায় " +
+                                    "শুধু নিজের দিকের শব্দ আসতে পারে (best-effort)।",
+                                color = Color.Gray, fontSize = 12.sp
+                            )
+                        }
+                        Switch(recording, { recording = it; prefs.callRecording = it })
+                    }
+                }
+            }
+        }
+        item {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Theme / Dark Mode", fontWeight = FontWeight.Bold)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -931,7 +1111,7 @@ fun SettingsTab(prefs: Prefs, themeMode: Int, onTheme: (Int) -> Unit, onAccounts
                     Text("SIM Call In-App", fontWeight = FontWeight.Bold)
                     Text(
                         if (isDefault)
-                            "CodeCloud.BD Dial-ই default dialer — SIM কল অ্যাপের ভেতরেই হবে, Google Dialer খুলবে না।"
+                            "Dristy Dialer-ই default dialer — SIM কল অ্যাপের ভেতরেই হবে, Google Dialer খুলবে না।"
                         else
                             "SIM কল অ্যাপের ভেতরে পেতে এটাকে default dialer করতে হবে।",
                         color = Color.Gray, fontSize = 12.sp
@@ -946,7 +1126,7 @@ fun SettingsTab(prefs: Prefs, themeMode: Int, onTheme: (Int) -> Unit, onAccounts
         }
         item {
             Text(
-                "CodeCloud.BD Dial • SIM + SIP\nCodecs: G.729, Opus, G.711, GSM, Speex, iLBC\nDeveloped By: Sojib Khan",
+                "Dristy Dialer • SIM + SIP • সম্পূর্ণ ফ্রি, কোনো বিজ্ঞাপন নাই\nby CodeCloud.BD\nCodecs: G.729, Opus, G.711, GSM, Speex, iLBC\nDeveloped By: Sojib Khan",
                 color = Color.Gray, fontSize = 12.sp, textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -964,8 +1144,7 @@ class CallRecorder(private val context: Context) {
     @Suppress("DEPRECATION")
     fun start(number: String): Boolean {
         return runCatching {
-            val dir = File(context.getExternalFilesDir(null), "recordings").apply { mkdirs() }
-            val f = File(dir, "call_${number.filter { it.isDigit() }}_${System.currentTimeMillis()}.m4a")
+            val f = Recordings.newFile(context, "SIM", number, "m4a")
             val rec = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else MediaRecorder()
             rec.setAudioSource(MediaRecorder.AudioSource.MIC)
             rec.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
@@ -1023,12 +1202,28 @@ fun InCallLayout(
     onHoldToggle: () -> Unit,
     onDtmf: (Char) -> Unit,
     onAnswer: () -> Unit,
-    onHangup: () -> Unit
+    onHangup: () -> Unit,
+    isSip: Boolean = false,
+    autoRecord: Boolean = false
 ) {
     val context = LocalContext.current
     var showKeypad by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(false) }
     val recorder = remember { CallRecorder(context) }
+    fun startRec(): Boolean =
+        if (isSip) Sip.startRecording() else recorder.start(number)
+    fun stopRec() {
+        if (isSip) Sip.stopRecording() else recorder.stop()
+        recording = false
+    }
+    // Auto-recording when enabled in Settings (SIP: both sides via Linphone;
+    // SIM: mic best-effort, other side may be missing on many phones).
+    LaunchedEffect(connected) {
+        if (autoRecord && connected && !recording) recording = startRec()
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { if (recording) stopRec() }
+    }
 
     Column(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(20.dp),
@@ -1036,9 +1231,9 @@ fun InCallLayout(
     ) {
         Spacer(Modifier.height(28.dp))
         Box(
-            Modifier.clip(RoundedCornerShape(50)).background(Color(0xFFE0F2F1))
+            Modifier.clip(RoundedCornerShape(50)).background(Navy)
                 .padding(horizontal = 14.dp, vertical = 6.dp)
-        ) { Text(pillText, color = Teal, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+        ) { Text(pillText, color = Gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
         Spacer(Modifier.height(28.dp))
         Avatar(number, 104)
         Spacer(Modifier.height(16.dp))
@@ -1090,10 +1285,10 @@ fun InCallLayout(
                     Icon(Icons.Filled.FiberManualRecord, null, tint = MissedRed)
                 }) {
                     if (recording) {
-                        val f = recorder.stop(); recording = false
-                        Toast.makeText(context, "Recording saved: ${f?.name ?: ""}", Toast.LENGTH_LONG).show()
+                        stopRec()
+                        Toast.makeText(context, "Recording saved — Recordings tab-এ পাবি", Toast.LENGTH_LONG).show()
                     } else {
-                        recording = recorder.start(number)
+                        recording = startRec()
                         Toast.makeText(
                             context,
                             if (recording) "Recording…" else "Recording শুরু হয়নি",
@@ -1116,7 +1311,7 @@ fun InCallLayout(
             Box(
                 Modifier.size(72.dp).clip(CircleShape).background(MissedRed)
                     .clickable {
-                        if (recording) recorder.stop()
+                        if (recording) stopRec()
                         onHangup()
                     },
                 contentAlignment = Alignment.Center
@@ -1127,7 +1322,7 @@ fun InCallLayout(
 }
 
 @Composable
-fun SipCallScreen(callUi: CallUi) {
+fun SipCallScreen(callUi: CallUi, prefs: Prefs) {
     val context = LocalContext.current
     var muted by remember { mutableStateOf(false) }
     var speaker by remember { mutableStateOf(false) }
@@ -1155,13 +1350,14 @@ fun SipCallScreen(callUi: CallUi) {
         },
         onHoldToggle = { onHold = !onHold; Sip.setHold(onHold) },
         onDtmf = { Sip.sendDtmf(it) },
-        onAnswer = { Sip.answer() },
-        onHangup = { Sip.hangup() }
+        onAnswer = { Sip.answer(context) },
+        onHangup = { Sip.hangup() },
+        isSip = true, autoRecord = prefs.callRecording
     )
 }
 
 @Composable
-fun SimCallScreen(simCall: SimCallUi) {
+fun SimCallScreen(simCall: SimCallUi, prefs: Prefs) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) { now = System.currentTimeMillis(); delay(1000) }
@@ -1175,7 +1371,7 @@ fun SimCallScreen(simCall: SimCallUi) {
             simCall.connected -> String.format(Locale.ENGLISH, "%02d:%02d", seconds / 60, seconds % 60)
             else -> "Calling via SIM…"
         },
-        pillText = "SIM • CodeCloud.BD Dial",
+        pillText = "SIM • Dristy Dialer",
         incoming = simCall.incoming, connected = simCall.connected,
         muted = simCall.muted, speaker = simCall.speaker, onHold = simCall.onHold,
         onMute = { SimCalls.setMuted(!simCall.muted) },
@@ -1183,6 +1379,7 @@ fun SimCallScreen(simCall: SimCallUi) {
         onHoldToggle = { SimCalls.setHold(!simCall.onHold) },
         onDtmf = { SimCalls.dtmf(it) },
         onAnswer = { SimCalls.answer() },
-        onHangup = { SimCalls.hangup() }
+        onHangup = { SimCalls.hangup() },
+        isSip = false, autoRecord = prefs.callRecording
     )
 }

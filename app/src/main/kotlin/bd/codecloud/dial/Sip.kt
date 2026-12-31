@@ -95,7 +95,7 @@ object Sip {
         val factory = Factory.instance()
         factory.setLogCollectionPath(context.filesDir.absolutePath)
         val created = factory.createCore(null, null, context.applicationContext)
-        created.setUserAgent("CodeCloud.BD Dial", "1.1.0")
+        created.setUserAgent("Dristy Dialer", "1.3.0")
         created.isNetworkReachable = true
         runCatching {
             val wanted = listOf("opus", "g729", "pcmu", "pcma", "gsm", "speex", "ilbc")
@@ -123,6 +123,32 @@ object Sip {
         handler.post(runnable)
     }
 
+    /** Preferred codec from the active account; Auto keeps the full working set. */
+    fun applyCodec(codec: String) {
+        val c = core ?: return
+        runCatching {
+            val wanted = when (codec.uppercase()) {
+                "G.729" -> listOf("g729")
+                "OPUS" -> listOf("opus")
+                "G.711" -> listOf("pcmu", "pcma")
+                "GSM" -> listOf("gsm")
+                "SPEEX" -> listOf("speex")
+                "ILBC" -> listOf("ilbc")
+                else -> listOf("opus", "g729", "pcmu", "pcma", "gsm", "speex", "ilbc")
+            }
+            c.audioPayloadTypes.forEach { pt ->
+                val name = pt.mimeType.lowercase()
+                pt.enable(name.contains("telephone-event") || wanted.any { name.contains(it) })
+            }
+        }
+    }
+
+    var currentRecordFile: java.io.File? = null
+        private set
+
+    fun startRecording(): Boolean = runCatching { core?.currentCall?.startRecording() == true }.getOrDefault(false)
+    fun stopRecording() { runCatching { core?.currentCall?.stopRecording() } }
+
     /** Register every account; [activeId] becomes the default for outgoing calls. */
     fun registerAll(context: Context, accounts: List<SipAccount>, activeId: String) {
         val c = ensureCore(context)
@@ -138,7 +164,9 @@ object Sip {
                     acc.username.trim(), null, acc.password, null, null, acc.host))
                 val params = c.createAccountParams()
                 params.identityAddress = c.interpretUrl("sip:${acc.username.trim()}@${acc.host}")
-                val serverAddress = c.interpretUrl("sip:${acc.server.trim().removePrefix("sip:").removePrefix("sips:").substringBefore("/")}")
+                val serverRaw = acc.server.trim().removePrefix("sip:").removePrefix("sips:").substringBefore("/")
+                val serverHostPort = if (serverRaw.contains(":")) serverRaw else "$serverRaw:${acc.port}"
+                val serverAddress = c.interpretUrl("sip:$serverHostPort")
                 if (serverAddress != null) {
                     serverAddress.transport = when (acc.transport.uppercase()) {
                         "TCP" -> TransportType.Tcp
@@ -154,6 +182,7 @@ object Sip {
                 if (acc.id == activeId || active == null) active = account
             }
             if (active != null) c.defaultAccount = active
+            applyCodec(accounts.firstOrNull { it.id == activeId }?.codec ?: accounts.firstOrNull()?.codec ?: "Auto")
         }.onFailure {
             regState.value = RegState.FAILED
             regMessage.value = it.message ?: "Registration failed"
@@ -224,7 +253,12 @@ object Sip {
         val uri = if (clean.startsWith("sip:")) clean else "sip:$clean@$domain"
         val address = c.interpretUrl(uri) ?: return false
         callUi.value = CallUi(active = true, incoming = false, number = clean)
-        val call = c.inviteAddress(address)
+        val recordFile = Recordings.newFile(context, "SIP", clean, "wav")
+        currentRecordFile = recordFile
+        val params = c.createCallParams(null)
+        runCatching { params?.recordFile = recordFile.absolutePath }
+        val call = if (params != null) c.inviteAddressWithParams(address, params)
+            else c.inviteAddress(address)
         if (call == null) {
             callUi.value = CallUi()
             return false
@@ -232,8 +266,18 @@ object Sip {
         return true
     }
 
-    fun answer() {
-        runCatching { core?.currentCall?.accept() }
+    fun answer(context: Context? = null) {
+        runCatching {
+            val c = core ?: return
+            val call = c.currentCall ?: return
+            val params = c.createCallParams(call)
+            if (context != null && params != null) {
+                val recordFile = Recordings.newFile(context, "SIP", callUi.value.number, "wav")
+                currentRecordFile = recordFile
+                runCatching { params.recordFile = recordFile.absolutePath }
+                call.acceptWithParams(params)
+            } else call.accept()
+        }
     }
 
     fun hangup() {

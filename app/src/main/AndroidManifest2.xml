@@ -21,9 +21,11 @@
 
     <application
         android:name="bd.codecloud.dial.DialApplication"
-        android:allowBackup="true"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
         android:icon="@drawable/ic_launcher"
-        android:label="CodeCloud.BD Dial"
+        android:label="Dristy Dialer"
         android:roundIcon="@drawable/ic_launcher"
         android:supportsRtl="true"
         android:theme="@style/Theme.CodeCloudDial"
