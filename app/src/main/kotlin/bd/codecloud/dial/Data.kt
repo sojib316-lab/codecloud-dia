@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.CallLog
 import android.provider.ContactsContract
+import android.telephony.SubscriptionManager
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -57,7 +58,47 @@ data class SipAccount(
     }
 }
 
-data class ContactItem(val name: String, val number: String)
+data class ContactItem(val name: String, val number: String, val contactId: Long = 0L)
+
+/** One active SIM subscription, shown as SIM1 / SIM2 in the call sheet. */
+data class SimLine(
+    val slotIndex: Int,
+    val subscriptionId: Int,
+    val carrier: String,
+    val number: String
+) {
+    val label: String get() = "SIM${slotIndex + 1}"
+}
+
+/**
+ * Active SIM subscriptions in slot order. Needs READ_PHONE_STATE; returns an
+ * empty list when the permission is missing or the phone reports no SIMs, in
+ * which case the UI falls back to a single generic SIM row.
+ */
+fun loadSimLines(context: Context): List<SimLine> {
+    if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE)
+        != PackageManager.PERMISSION_GRANTED
+    ) return emptyList()
+    return runCatching {
+        val sm = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE)
+            as SubscriptionManager
+        (sm.activeSubscriptionInfoList ?: emptyList())
+            .sortedBy { it.simSlotIndex }
+            .map { info ->
+                SimLine(
+                    slotIndex = info.simSlotIndex,
+                    subscriptionId = info.subscriptionId,
+                    carrier = info.carrierName?.toString()?.ifBlank { null }
+                        ?: info.displayName?.toString() ?: "",
+                    number = runCatching {
+                        if (android.os.Build.VERSION.SDK_INT >= 33)
+                            sm.getPhoneNumber(info.subscriptionId)
+                        else @Suppress("DEPRECATION") info.number
+                    }.getOrDefault("") ?: ""
+                )
+            }
+    }.getOrDefault(emptyList())
+}
 
 /** kind: SIM or SIP. type uses CallLog.Calls constants. */
 data class HistoryItem(
@@ -162,16 +203,19 @@ fun loadContacts(context: Context): List<ContactItem> {
             ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
             arrayOf(
                 ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
-                ContactsContract.CommonDataKinds.Phone.NUMBER
+                ContactsContract.CommonDataKinds.Phone.NUMBER,
+                ContactsContract.CommonDataKinds.Phone.CONTACT_ID
             ), null, null,
             ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC"
         )?.use { cursor ->
             val nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
             val numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+            val idIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.CONTACT_ID)
             while (cursor.moveToNext()) {
                 val name = cursor.getString(nameIdx) ?: continue
                 val number = cursor.getString(numIdx) ?: continue
-                out.add(ContactItem(name, number))
+                val id = if (idIdx >= 0) cursor.getLong(idIdx) else 0L
+                out.add(ContactItem(name, number, id))
             }
         }
     }

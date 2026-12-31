@@ -55,8 +55,14 @@ object SimCalls {
         }
     }
 
-    /** Place SIM call; UI stays in this app when we are the default dialer. */
-    fun placeCall(context: Context, number: String): Boolean {
+    /**
+     * Place SIM call; UI stays in this app when we are the default dialer.
+     * When [subscriptionId] is given (SIM1/SIM2 picked in the call sheet) the
+     * matching call-capable phone account is attached so Android routes the
+     * call through that SIM; if no handle matches, the system default SIM
+     * is used instead of failing the call.
+     */
+    fun placeCall(context: Context, number: String, subscriptionId: Int? = null): Boolean {
         val clean = number.trim()
         if (clean.isEmpty()) return false
         val uri = Uri.fromParts("tel", clean, null)
@@ -64,8 +70,25 @@ object SimCalls {
             == PackageManager.PERMISSION_GRANTED
         ) {
             val tm = context.getSystemService(Context.TELECOM_SERVICE) as TelecomManager
+            val extras = Bundle()
+            if (subscriptionId != null) {
+                val handle = runCatching {
+                    tm.callCapablePhoneAccounts.firstOrNull { h ->
+                        h.id == subscriptionId.toString() ||
+                            h.id.endsWith("/$subscriptionId") ||
+                            h.id.contains("subId=$subscriptionId")
+                    }
+                }.getOrNull()
+                if (handle != null) {
+                    extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, handle)
+                    Diag.log("sim", "Routing call via subscription $subscriptionId (${handle.id})")
+                } else {
+                    Diag.log("sim", "No phone account matched subscription $subscriptionId; using default SIM")
+                }
+            }
+            Diag.log("sim", "Placing SIM call to $clean")
             val placed = runCatching {
-                tm.placeCall(uri, Bundle())
+                tm.placeCall(uri, extras)
                 true
             }.getOrDefault(false)
             if (placed) return true
@@ -115,6 +138,7 @@ class DialInCallService : InCallService() {
     }
 
     override fun onCallAdded(call: Call) {
+        Diag.log("sim", "Call added, state=${call.state}")
         SimCalls.service = this
         SimCalls.call = call
         call.registerCallback(callback)

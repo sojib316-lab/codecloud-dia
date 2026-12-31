@@ -18,7 +18,8 @@ data class CallUi(
     val incoming: Boolean = false,
     val connected: Boolean = false,
     val number: String = "",
-    val startedAt: Long = 0L
+    val startedAt: Long = 0L,
+    val video: Boolean = false
 )
 
 object Sip {
@@ -30,6 +31,8 @@ object Sip {
     private var lastConnectedAt = 0L
 
     private var core: Core? = null
+    /** Linphone account objects keyed by our SipAccount id, for per-account calls. */
+    private val accountById = mutableMapOf<String, org.linphone.core.Account>()
     private val handler = Handler(Looper.getMainLooper())
     private var iterating = false
 
@@ -41,6 +44,7 @@ object Sip {
             message: String
         ) {
             regMessage.value = message
+            Diag.log("sip", "Registration $state: $message")
             regState.value = when (state) {
                 RegistrationState.Ok -> RegState.REGISTERED
                 RegistrationState.Progress, RegistrationState.Refreshing -> RegState.REGISTERING
@@ -51,10 +55,16 @@ object Sip {
 
         override fun onCallStateChanged(core: Core, call: Call, state: Call.State, message: String) {
             val number = call.remoteAddress?.username ?: call.remoteAddress?.asStringUriOnly() ?: ""
+            Diag.log("sip", "Call state $state ($number): $message")
+            val remoteVideo = runCatching {
+                call.remoteParams?.isVideoEnabled ?: call.currentParams.isVideoEnabled
+            }.getOrDefault(false)
             when (state) {
                 Call.State.IncomingReceived -> {
                     lastIncoming = true; lastConnectedAt = 0L
-                    callUi.value = CallUi(active = true, incoming = true, number = number)
+                    callUi.value = CallUi(
+                        active = true, incoming = true, number = number, video = remoteVideo
+                    )
                 }
                 Call.State.OutgoingInit, Call.State.OutgoingProgress,
                 Call.State.OutgoingRinging, Call.State.OutgoingEarlyMedia -> {
@@ -66,11 +76,14 @@ object Sip {
                 Call.State.Connected, Call.State.StreamsRunning -> {
                     if (lastConnectedAt == 0L) lastConnectedAt = System.currentTimeMillis()
                     val prev = callUi.value
+                    val localVideo = runCatching { call.currentParams.isVideoEnabled }
+                        .getOrDefault(prev.video)
                     callUi.value = prev.copy(
                         active = true,
                         connected = true,
                         number = if (number.isNotEmpty()) number else prev.number,
-                        startedAt = if (prev.startedAt == 0L) System.currentTimeMillis() else prev.startedAt
+                        startedAt = if (prev.startedAt == 0L) System.currentTimeMillis() else prev.startedAt,
+                        video = prev.video || localVideo
                     )
                 }
                 Call.State.End, Call.State.Released, Call.State.Error -> {
@@ -95,7 +108,7 @@ object Sip {
         val factory = Factory.instance()
         factory.setLogCollectionPath(context.filesDir.absolutePath)
         val created = factory.createCore(null, null, context.applicationContext)
-        created.setUserAgent("Dristy Dialer", "1.3.0")
+        created.setUserAgent("Dristy Dialer", "1.4.0")
         created.isNetworkReachable = true
         runCatching {
             val wanted = listOf("opus", "g729", "pcmu", "pcma", "gsm", "speex", "ilbc")
@@ -104,6 +117,21 @@ object Sip {
                 pt.enable(wanted.any { name.contains(it) })
             }
         }
+        // SIP video: capture/display on, common video codecs enabled. The
+        // actual camera only starts when a call asks for video.
+        runCatching {
+            created.isVideoCaptureEnabled = true
+            created.isVideoDisplayEnabled = true
+            val wantedVideo = listOf("vp8", "vp9", "h264", "av1")
+            created.videoPayloadTypes.forEach { pt ->
+                pt.enable(wantedVideo.any { pt.mimeType.lowercase().contains(it) })
+            }
+            Diag.log(
+                "sip",
+                "Video ready, codecs: " + created.videoPayloadTypes
+                    .filter { it.enabled() }.joinToString { it.mimeType }
+            )
+        }.onFailure { Diag.log("sip", "Video setup failed: ${it.message}") }
         created.addListener(listener)
         created.start()
         core = created
@@ -154,9 +182,11 @@ object Sip {
         val c = ensureCore(context)
         if (accounts.isEmpty()) { regState.value = RegState.OFFLINE; return }
         regState.value = RegState.REGISTERING
+        Diag.log("sip", "Registering ${accounts.size} account(s), active=$activeId")
         runCatching {
             c.accountList.toList().forEach { c.removeAccount(it) }
             c.clearAllAuthInfo()
+            accountById.clear()
             var active: org.linphone.core.Account? = null
             for (acc in accounts) {
                 if (acc.host.isEmpty() || acc.username.isBlank()) continue
@@ -179,6 +209,8 @@ object Sip {
                 params.expires = 3600
                 val account = c.createAccount(params)
                 c.addAccount(account)
+                accountById[acc.id] = account
+                Diag.log("sip", "Account ${acc.username}@${acc.host}:${acc.port}/${acc.transport} added")
                 if (acc.id == activeId || active == null) active = account
             }
             if (active != null) c.defaultAccount = active
@@ -245,21 +277,45 @@ object Sip {
         regState.value = RegState.OFFLINE
     }
 
-    fun call(context: Context, number: String, server: String): Boolean {
+    fun call(context: Context, number: String, server: String): Boolean =
+        callInternal(context, number, server, accountId = null, video = false)
+
+    /**
+     * Call through a specific SIP account (picked in the make-calls-with
+     * sheet). The account becomes the core default first so the INVITE goes
+     * out with that identity; the caller also persists it as active.
+     */
+    fun call(context: Context, number: String, account: SipAccount, video: Boolean): Boolean =
+        callInternal(context, number, account.server, account.id, video)
+
+    private fun callInternal(
+        context: Context, number: String, server: String,
+        accountId: String?, video: Boolean
+    ): Boolean {
         val c = ensureCore(context)
+        if (accountId != null) {
+            accountById[accountId]?.let { c.defaultAccount = it }
+                ?: Diag.log("sip", "Account $accountId not registered yet; using current default")
+        }
         val domain = server.trim().removePrefix("sip:").removePrefix("sips:")
             .substringBefore("/").substringBefore(":")
         val clean = number.trim().replace(" ", "").replace("-", "")
         val uri = if (clean.startsWith("sip:")) clean else "sip:$clean@$domain"
-        val address = c.interpretUrl(uri) ?: return false
-        callUi.value = CallUi(active = true, incoming = false, number = clean)
+        val address = c.interpretUrl(uri) ?: run {
+            Diag.log("sip", "Could not parse SIP address for $clean@$domain")
+            return false
+        }
+        Diag.log("sip", "Outgoing ${if (video) "video" else "audio"} call to $clean@$domain")
+        callUi.value = CallUi(active = true, incoming = false, number = clean, video = video)
         val recordFile = Recordings.newFile(context, "SIP", clean, "wav")
         currentRecordFile = recordFile
         val params = c.createCallParams(null)
         runCatching { params?.recordFile = recordFile.absolutePath }
+        if (video) runCatching { params?.isVideoEnabled = true }
         val call = if (params != null) c.inviteAddressWithParams(address, params)
             else c.inviteAddress(address)
         if (call == null) {
+            Diag.log("sip", "inviteAddress returned null for $clean")
             callUi.value = CallUi()
             return false
         }
@@ -271,14 +327,42 @@ object Sip {
             val c = core ?: return
             val call = c.currentCall ?: return
             val params = c.createCallParams(call)
-            if (context != null && params != null) {
-                val recordFile = Recordings.newFile(context, "SIP", callUi.value.number, "wav")
-                currentRecordFile = recordFile
-                runCatching { params.recordFile = recordFile.absolutePath }
+            if (params != null) {
+                runCatching { params.isVideoEnabled = callUi.value.video }
+                if (context != null) {
+                    val recordFile = Recordings.newFile(context, "SIP", callUi.value.number, "wav")
+                    currentRecordFile = recordFile
+                    runCatching { params.recordFile = recordFile.absolutePath }
+                }
                 call.acceptWithParams(params)
             } else call.accept()
+            Diag.log("sip", "Answered incoming call (video=${callUi.value.video})")
         }
     }
+
+    /** Attach/detach the Android surface Linphone renders remote video into. */
+    fun setNativeVideoWindow(window: Any?) {
+        runCatching { core?.nativeVideoWindowId = window }
+            .onFailure { Diag.log("sip", "setNativeVideoWindow failed: ${it.message}") }
+    }
+
+    /** Attach/detach the local camera preview surface. */
+    fun setPreviewWindow(window: Any?) {
+        runCatching { core?.nativePreviewWindowId = window }
+            .onFailure { Diag.log("sip", "setPreviewWindow failed: ${it.message}") }
+    }
+
+    /** Turn video on/off mid-call via a re-INVITE update. */
+    fun setVideoEnabled(enabled: Boolean): Boolean = runCatching {
+        val c = core ?: return false
+        val call = c.currentCall ?: return false
+        val params = c.createCallParams(call) ?: return false
+        params.isVideoEnabled = enabled
+        call.update(params)
+        callUi.value = callUi.value.copy(video = enabled)
+        Diag.log("sip", "Video ${if (enabled) "enabled" else "disabled"} mid-call")
+        true
+    }.getOrDefault(false)
 
     fun hangup() {
         runCatching {

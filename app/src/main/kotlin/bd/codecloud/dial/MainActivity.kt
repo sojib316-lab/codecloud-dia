@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.Application
 import android.content.Intent
 import android.os.Build
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Bundle
 import android.provider.CallLog
 import android.widget.Toast
@@ -13,6 +15,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,16 +34,12 @@ import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.SimCard
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -56,18 +55,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 
 class DialApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        Diag.init(this)
+        Diag.log("app", "Dristy Dialer started")
         val prefs = Prefs(this)
         Sip.onCallEnded = { number, incoming, connected, duration ->
             val type = when {
@@ -99,7 +100,8 @@ class MainActivity : ComponentActivity() {
             Manifest.permission.WRITE_CALL_LOG,
             Manifest.permission.CALL_PHONE,
             Manifest.permission.ANSWER_PHONE_CALLS,
-            Manifest.permission.READ_PHONE_STATE
+            Manifest.permission.READ_PHONE_STATE,
+            Manifest.permission.CAMERA
         )
         if (Build.VERSION.SDK_INT >= 33) perms.add(Manifest.permission.POST_NOTIFICATIONS)
         permissionLauncher.launch(perms.toTypedArray())
@@ -151,7 +153,7 @@ fun App(prefs: Prefs, initialNumber: String, themeMode: Int, onTheme: (Int) -> U
     var askNumber by remember { mutableStateOf<String?>(null) }
     var favorites by remember { mutableStateOf(prefs.favorites) }
     var accountsVersion by remember { mutableIntStateOf(0) }
-    var overlay by remember { mutableStateOf<String?>(null) } // settings | accounts
+    var overlay by remember { mutableStateOf<String?>(null) } // settings | accounts | diagnostics
     var splash by remember { mutableStateOf(true) }
     val regState by Sip.regState.collectAsState()
     val sipCall by Sip.callUi.collectAsState()
@@ -160,16 +162,26 @@ fun App(prefs: Prefs, initialNumber: String, themeMode: Int, onTheme: (Int) -> U
     val account = remember(accountsVersion) { prefs.activeAccount() }
     LaunchedEffect(Unit) { delay(900); splash = false }
 
-    fun placeCall(number: String, useSip: Boolean) {
-        if (number.isBlank()) return
+    fun placeCall(
+        number: String, useSip: Boolean,
+        subscriptionId: Int? = null, sipAccount: SipAccount? = null, video: Boolean = false
+    ) {
+        if (number.isBlank()) {
+            Toast.makeText(context, "আগে নম্বর লেখ", Toast.LENGTH_SHORT).show()
+            return
+        }
         if (useSip) {
-            val account = prefs.activeAccount()
+            val account = sipAccount ?: prefs.activeAccount()
             if (account == null) {
                 Toast.makeText(context, "আগে Settings থেকে SIP account যোগ কর", Toast.LENGTH_LONG).show()
                 overlay = "accounts"
                 return
             }
-            if (!Sip.call(context, number, account.server)) {
+            if (account.id != prefs.activeAccountId) {
+                prefs.activeAccountId = account.id
+                accountsVersion++
+            }
+            if (!Sip.call(context, number, account, video)) {
                 Toast.makeText(context, "SIP call শুরু হয়নি", Toast.LENGTH_LONG).show()
             }
         } else {
@@ -180,7 +192,7 @@ fun App(prefs: Prefs, initialNumber: String, themeMode: Int, onTheme: (Int) -> U
                     Toast.LENGTH_LONG
                 ).show()
             }
-            SimCalls.placeCall(context, number)
+            SimCalls.placeCall(context, number, subscriptionId)
         }
     }
 
@@ -253,14 +265,23 @@ fun App(prefs: Prefs, initialNumber: String, themeMode: Int, onTheme: (Int) -> U
                     Text("by CodeCloud.BD", fontSize = 10.sp, color = Color(0xFFC9A227))
                 }
                 if (prefs.headerImage.isNotBlank()) {
-                    AsyncImage(
-                        model = prefs.headerImage, contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(38.dp).clip(CircleShape)
-                    )
-                    Spacer(Modifier.size(8.dp))
+                    val headerBitmap = remember(prefs.headerImage) {
+                        runCatching {
+                            context.contentResolver
+                                .openInputStream(Uri.parse(prefs.headerImage))
+                                ?.use { BitmapFactory.decodeStream(it) }
+                        }.getOrNull()
+                    }
+                    if (headerBitmap != null) {
+                        Image(
+                            bitmap = headerBitmap.asImageBitmap(), contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(38.dp).clip(CircleShape)
+                        )
+                        Spacer(Modifier.size(8.dp))
+                    }
                 }
-                // Green balance pill like reference
+                // Navy/gold balance pill; dot shows live SIP registration state
                 Row(
                     Modifier.clip(RoundedCornerShape(50))
                         .background(Brush.horizontalGradient(listOf(Color(0xFF0F2340), Color(0xFFC9A227))))
@@ -268,7 +289,16 @@ fun App(prefs: Prefs, initialNumber: String, themeMode: Int, onTheme: (Int) -> U
                         .padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(Color.White))
+                    Box(
+                        Modifier.size(8.dp).clip(CircleShape).background(
+                            when (regState) {
+                                RegState.REGISTERED -> Color(0xFF2ECC71)
+                                RegState.REGISTERING -> Color(0xFFE3B341)
+                                RegState.FAILED -> Color(0xFFE53935)
+                                RegState.OFFLINE -> Color.Gray
+                            }
+                        )
+                    )
                     Spacer(Modifier.size(6.dp))
                     Text(
                         if (account?.balance != null)
@@ -314,7 +344,7 @@ fun App(prefs: Prefs, initialNumber: String, themeMode: Int, onTheme: (Int) -> U
                         }
                         Text("Settings", fontWeight = FontWeight.Bold, fontSize = 20.sp)
                     }
-                    SettingsTab(prefs, themeMode, onTheme, { overlay = "accounts" }) { accountsVersion++ }
+                    SettingsTab(prefs, themeMode, onTheme, { overlay = "accounts" }, { overlay = "diagnostics" }) { accountsVersion++ }
                 }
                 "accounts" -> Column(Modifier.fillMaxSize()) {
                     Row(verticalAlignment = Alignment.CenterVertically,
@@ -327,15 +357,23 @@ fun App(prefs: Prefs, initialNumber: String, themeMode: Int, onTheme: (Int) -> U
                     }
                     BalancesTab(prefs) { accountsVersion++ }
                 }
+                "diagnostics" -> DiagnosticsScreen(prefs) { overlay = "settings" }
                 else -> when (tab) {
                     0 -> HistoryTab(prefs, favorites) { requestCall(it) }
-                    1 -> ContactsTab(favorites, { num ->
-                        favorites = if (num in favorites) favorites - num else favorites + num
-                        prefs.favorites = favorites
-                    }) { requestCall(it) }
-                    2 -> DialerTab(dialNumber, { dialNumber = it }) { useSip ->
-                        placeCall(dialNumber, useSip)
-                    }
+                    1 -> ContactsTab(
+                        favorites,
+                        { num ->
+                            favorites = if (num in favorites) favorites - num else favorites + num
+                            prefs.favorites = favorites
+                        },
+                        { requestCall(it) }
+                    ) { number, useSip, video -> placeCall(number, useSip, video = video) }
+                    2 -> DialerTab(
+                        prefs, dialNumber, { dialNumber = it },
+                        { useSip -> placeCall(dialNumber, useSip) },
+                        { placeCall(dialNumber, useSip = true, video = true) },
+                        { overlay = "accounts" }
+                    )
                     else -> RecordingsTab()
                 }
             }
@@ -343,19 +381,17 @@ fun App(prefs: Prefs, initialNumber: String, themeMode: Int, onTheme: (Int) -> U
     }
 
     askNumber?.let { number ->
-        AlertDialog(
-            onDismissRequest = { askNumber = null },
-            title = { Text("কল করবি কোনটা দিয়ে?") },
-            text = { Text(number) },
-            confirmButton = {
-                Button(onClick = { askNumber = null; placeCall(number, true) }) {
-                    Icon(Icons.Filled.Phone, null); Spacer(Modifier.size(6.dp)); Text("SIP")
-                }
+        MakeCallsWithSheet(
+            prefs = prefs,
+            number = number,
+            onDismiss = { askNumber = null },
+            onPickSim = { subscriptionId ->
+                askNumber = null
+                placeCall(number, useSip = false, subscriptionId = subscriptionId)
             },
-            dismissButton = {
-                TextButton(onClick = { askNumber = null; placeCall(number, false) }) {
-                    Icon(Icons.Filled.SimCard, null); Spacer(Modifier.size(6.dp)); Text("SIM")
-                }
+            onPickSip = { account, video ->
+                askNumber = null
+                placeCall(number, useSip = true, sipAccount = account, video = video)
             }
         )
     }

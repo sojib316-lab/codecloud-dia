@@ -3,11 +3,14 @@ package bd.codecloud.dial
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.MediaRecorder
+import android.net.Uri
 import android.os.Build
 import android.provider.CallLog
+import android.view.SurfaceView
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -38,7 +41,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Backspace
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Message
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
@@ -54,7 +65,6 @@ import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
@@ -71,9 +81,11 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -99,6 +111,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -151,6 +164,51 @@ fun SearchField(value: String, onValue: (String) -> Unit, placeholder: String, m
         singleLine = true, shape = RoundedCornerShape(50),
         modifier = modifier
     )
+}
+
+/**
+ * Premium navy/gold pill: SIP registration dot + active account + balance.
+ * Tapping opens SIP Accounts & Balance.
+ */
+@Composable
+fun SipStatusPill(prefs: Prefs, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val regState by Sip.regState.collectAsState()
+    val account = remember(prefs.accounts, prefs.activeAccountId) { prefs.activeAccount() }
+    val (dot, status) = when (regState) {
+        RegState.REGISTERED -> Green to "Registered"
+        RegState.REGISTERING -> Gold to "Registering…"
+        RegState.FAILED -> MissedRed to "Failed"
+        RegState.OFFLINE -> Color.Gray to "Offline"
+    }
+    Row(
+        modifier.clip(RoundedCornerShape(50))
+            .background(Brush.horizontalGradient(listOf(Color(0xFF0A1628), Navy, Color(0xFF1B3A5F))))
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(9.dp).clip(CircleShape).background(dot))
+        Spacer(Modifier.size(8.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                if (account == null) "SIP • $status — account যোগ কর"
+                else "SIP • $status • ${account.name.ifBlank { account.username }}",
+                color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+            Text(
+                when {
+                    account == null -> "Tap করে SIP account সেট কর"
+                    account.balance != null ->
+                        "৳${"%.2f".format(account.balance)} • ≈ ${account.minutes ?: 0} min • ${account.username}@${account.host}"
+                    else -> "${account.username}@${account.host} • balance আনা হয়নি"
+                },
+                color = Color(0xFFE3B341), fontSize = 11.sp, maxLines = 1
+            )
+        }
+        Icon(Icons.Filled.AccountBalanceWallet, null, tint = Gold, modifier = Modifier.size(20.dp))
+        Icon(Icons.Filled.ChevronRight, null, tint = Color.White, modifier = Modifier.size(18.dp))
+    }
 }
 
 fun dayLabel(time: Long): String {
@@ -404,7 +462,14 @@ fun HistoryRow(item: HistoryItem, onCall: () -> Unit) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun DialerTab(number: String, onNumber: (String) -> Unit, onCallDirect: (Boolean) -> Unit) {
+fun DialerTab(
+    prefs: Prefs,
+    number: String,
+    onNumber: (String) -> Unit,
+    onCallDirect: (Boolean) -> Unit,
+    onVideoCall: () -> Unit,
+    onOpenAccounts: () -> Unit
+) {
     val context = LocalContext.current
     var contacts by remember { mutableStateOf<List<ContactItem>>(emptyList()) }
     var history by remember { mutableStateOf<List<HistoryItem>>(emptyList()) }
@@ -426,6 +491,9 @@ fun DialerTab(number: String, onNumber: (String) -> Unit, onCallDirect: (Boolean
         }.take(3)
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Spacer(Modifier.height(10.dp))
+        SipStatusPill(prefs, onOpenAccounts, Modifier.fillMaxWidth())
+        Spacer(Modifier.height(10.dp))
         if (matches.isNotEmpty()) {
             Text("Live contact search", color = Blue, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             matches.forEach { c ->
@@ -542,17 +610,39 @@ fun DialerTab(number: String, onNumber: (String) -> Unit, onCallDirect: (Boolean
                 }
             }
         }
+        Box(
+            Modifier.fillMaxWidth().padding(bottom = 12.dp).height(48.dp)
+                .clip(RoundedCornerShape(50))
+                .background(MaterialTheme.colorScheme.surface)
+                .clickable { onVideoCall() },
+            contentAlignment = Alignment.Center
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Videocam, null, tint = Gold)
+                Spacer(Modifier.size(8.dp))
+                Text(
+                    "SIP Video Call", fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
     }
 }
 
 /* ---------------- Contacts A-Z ---------------- */
 
 @Composable
-fun ContactsTab(favorites: Set<String>, onToggleFav: (String) -> Unit, onCall: (String) -> Unit) {
+fun ContactsTab(
+    favorites: Set<String>,
+    onToggleFav: (String) -> Unit,
+    onCall: (String) -> Unit,
+    onCallDirect: (number: String, useSip: Boolean, video: Boolean) -> Unit
+) {
     val context = LocalContext.current
     var contacts by remember { mutableStateOf<List<ContactItem>>(emptyList()) }
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf("All") }
+    var detail by remember { mutableStateOf<ContactItem?>(null) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
@@ -605,7 +695,7 @@ fun ContactsTab(favorites: Set<String>, onToggleFav: (String) -> Unit, onCall: (
                     }
                     items(rows) { c ->
                         Row(
-                            Modifier.fillMaxWidth().clickable { onCall(c.number) }
+                            Modifier.fillMaxWidth().clickable { detail = c }
                                 .padding(horizontal = 16.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -621,7 +711,9 @@ fun ContactsTab(favorites: Set<String>, onToggleFav: (String) -> Unit, onCall: (
                                     tint = if (c.number in favorites) Blue else Color.Gray
                                 )
                             }
-                            Icon(Icons.Filled.Phone, "Call", tint = Blue, modifier = Modifier.size(24.dp))
+                            IconButton(onClick = { onCall(c.number) }) {
+                                Icon(Icons.Filled.Phone, "Call", tint = Blue, modifier = Modifier.size(24.dp))
+                            }
                         }
                     }
                 }
@@ -645,6 +737,376 @@ fun ContactsTab(favorites: Set<String>, onToggleFav: (String) -> Unit, onCall: (
                         }.padding(vertical = 1.dp)
                     )
                 }
+            }
+        }
+    }
+    detail?.let { selected ->
+        val numbers = contacts.filter {
+            (selected.contactId != 0L && it.contactId == selected.contactId) ||
+                it.name.equals(selected.name, ignoreCase = true)
+        }.distinctBy { it.number.replace(" ", "").replace("-", "") }
+            .ifEmpty { listOf(selected) }
+        ContactDetail(
+            contact = selected,
+            numbers = numbers,
+            favorites = favorites,
+            onToggleFav = onToggleFav,
+            onBack = { detail = null },
+            onCall = onCall,
+            onCallDirect = onCallDirect
+        )
+    }
+}
+
+/* ---------------- Contact detail ---------------- */
+
+@Composable
+fun ContactDetail(
+    contact: ContactItem,
+    numbers: List<ContactItem>,
+    favorites: Set<String>,
+    onToggleFav: (String) -> Unit,
+    onBack: () -> Unit,
+    onCall: (String) -> Unit,
+    onCallDirect: (number: String, useSip: Boolean, video: Boolean) -> Unit
+) {
+    val context = LocalContext.current
+    var recent by remember { mutableStateOf<List<HistoryItem>>(emptyList()) }
+    LaunchedEffect(contact.number) {
+        recent = withContext(Dispatchers.IO) { loadHistory(context) }
+            .filter { h -> numbers.any { it.number.replace(" ", "").replace("-", "") ==
+                h.number.replace(" ", "").replace("-", "") } }
+            .take(8)
+    }
+    Column(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+            .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 8.dp)) {
+            Box(
+                Modifier.size(40.dp).clip(CircleShape).clickable { onBack() },
+                contentAlignment = Alignment.Center
+            ) { Icon(Icons.Filled.ArrowBack, "Back", tint = Gold) }
+            Text("Contact", fontWeight = FontWeight.Bold, fontSize = 20.sp)
+            Spacer(Modifier.weight(1f))
+            IconButton(onClick = { onToggleFav(contact.number) }) {
+                Icon(
+                    if (contact.number in favorites) Icons.Filled.Star else Icons.Filled.StarBorder,
+                    "Favorite",
+                    tint = if (contact.number in favorites) Gold else Color.Gray
+                )
+            }
+        }
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+                .background(Brush.verticalGradient(listOf(Color(0xFF0A1628), Navy)))
+                .padding(vertical = 26.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Avatar(contact.name, 96)
+            Spacer(Modifier.height(12.dp))
+            Text(
+                contact.name, color = Color.White, fontSize = 24.sp,
+                fontWeight = FontWeight.Bold, textAlign = TextAlign.Center
+            )
+            Text(
+                numbers.joinToString("  •  ") { it.number },
+                color = Color(0xFFE3B341), fontSize = 13.sp, textAlign = TextAlign.Center
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        numbers.forEach { entry ->
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text(entry.number, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { onCall(entry.number) }, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Filled.Phone, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(6.dp)); Text("Call")
+                        }
+                        Button(onClick = { onCallDirect(entry.number, false, false) }, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Filled.SimCard, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(6.dp)); Text("SIM")
+                        }
+                        Button(onClick = { onCallDirect(entry.number, true, false) }, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Filled.Call, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(6.dp)); Text("SIP")
+                        }
+                        Button(onClick = { onCallDirect(entry.number, true, true) }, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Filled.Videocam, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(6.dp)); Text("Video")
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("number", entry.number))
+                            Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                        }) {
+                            Icon(Icons.Filled.ContentCopy, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.size(4.dp)); Text("Copy")
+                        }
+                        TextButton(onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${entry.number}"))
+                                )
+                            }.onFailure {
+                                Toast.makeText(context, "Message app পাওয়া যায়নি", Toast.LENGTH_SHORT).show()
+                            }
+                        }) {
+                            Icon(Icons.Filled.Message, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.size(4.dp)); Text("Message")
+                        }
+                    }
+                }
+            }
+        }
+        if (recent.isNotEmpty()) {
+            Text(
+                "Recent calls", color = Blue, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(vertical = 8.dp)
+            )
+            recent.forEach { item -> HistoryRow(item) { onCall(item.number) } }
+        }
+        Spacer(Modifier.height(16.dp))
+        Text(
+            "Developed By: Sojib Khan", color = Color.Gray, fontSize = 11.sp,
+            textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(16.dp))
+    }
+}
+
+/* ---------------- Make calls with (SIM1 / SIM2 / SIP accounts) ---------------- */
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MakeCallsWithSheet(
+    prefs: Prefs,
+    number: String,
+    onDismiss: () -> Unit,
+    onPickSim: (subscriptionId: Int?) -> Unit,
+    onPickSip: (account: SipAccount, video: Boolean) -> Unit
+) {
+    val context = LocalContext.current
+    var simLines by remember { mutableStateOf<List<SimLine>>(emptyList()) }
+    val accounts = remember { prefs.accounts }
+    val activeId = remember { prefs.activeAccount()?.id }
+    val regState by Sip.regState.collectAsState()
+    LaunchedEffect(Unit) {
+        simLines = withContext(Dispatchers.IO) { loadSimLines(context) }
+    }
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp)
+                .verticalScroll(rememberScrollState())
+        ) {
+            Text("Make calls with", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text(number, color = Gold, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(14.dp))
+
+            Text("SIM", color = Blue, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            if (simLines.isEmpty()) {
+                CallRouteRow(
+                    icon = { Icon(Icons.Filled.SimCard, null, tint = Gold) },
+                    title = "SIM",
+                    subtitle = "Phone-এর default SIM দিয়ে কল"
+                ) { onPickSim(null) }
+            } else {
+                simLines.forEach { line ->
+                    CallRouteRow(
+                        icon = { Icon(Icons.Filled.SimCard, null, tint = Gold) },
+                        title = line.label + if (line.carrier.isNotBlank()) " • ${line.carrier}" else "",
+                        subtitle = line.number.ifBlank { "SIM দিয়ে কল" }
+                    ) { onPickSim(line.subscriptionId) }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Text("SIP", color = Blue, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            if (accounts.isEmpty()) {
+                Text(
+                    "কোনো SIP account নাই — Settings থেকে যোগ কর।",
+                    color = Color.Gray, fontSize = 13.sp,
+                    modifier = Modifier.padding(vertical = 10.dp)
+                )
+            } else {
+                accounts.forEach { account ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                            .background(MaterialTheme.colorScheme.surface)
+                            .clickable { onPickSip(account, false) }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            Modifier.size(42.dp).clip(CircleShape).background(Navy),
+                            contentAlignment = Alignment.Center
+                        ) { Icon(Icons.Filled.Call, null, tint = Gold, modifier = Modifier.size(20.dp)) }
+                        Spacer(Modifier.size(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    account.name.ifBlank { "SIP Account" },
+                                    fontWeight = FontWeight.SemiBold, fontSize = 16.sp
+                                )
+                                if (account.id == activeId) {
+                                    Spacer(Modifier.size(6.dp))
+                                    Icon(Icons.Filled.Check, "Active", tint = Green, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                            Text(
+                                "${account.username}@${account.host}" +
+                                    (account.balance?.let {
+                                        " • ৳${"%.2f".format(it)} • ≈ ${account.minutes ?: 0} min"
+                                    } ?: "") +
+                                    if (account.id == activeId) " • " + when (regState) {
+                                        RegState.REGISTERED -> "Registered"
+                                        RegState.REGISTERING -> "Registering…"
+                                        RegState.FAILED -> "Failed"
+                                        RegState.OFFLINE -> "Offline"
+                                    } else "",
+                                color = Color.Gray, fontSize = 12.sp
+                            )
+                        }
+                        IconButton(onClick = { onPickSip(account, true) }) {
+                            Icon(Icons.Filled.Videocam, "SIP video call", tint = Gold)
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+            }
+            Text(
+                "Developed By: Sojib Khan", color = Color.Gray, fontSize = 11.sp,
+                textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+@Composable
+fun CallRouteRow(
+    icon: @Composable () -> Unit,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier.size(42.dp).clip(CircleShape).background(Navy),
+            contentAlignment = Alignment.Center
+        ) { icon() }
+        Spacer(Modifier.size(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text(subtitle, color = Color.Gray, fontSize = 12.sp)
+        }
+        Icon(Icons.Filled.ChevronRight, null, tint = Color.Gray)
+    }
+    Spacer(Modifier.height(8.dp))
+}
+
+/* ---------------- Diagnostic logs ---------------- */
+
+@Composable
+fun DiagnosticsScreen(prefs: Prefs, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val logLines by Diag.lines.collectAsState()
+    val regState by Sip.regState.collectAsState()
+    var simLines by remember { mutableStateOf<List<SimLine>>(emptyList()) }
+    LaunchedEffect(Unit) {
+        simLines = withContext(Dispatchers.IO) { loadSimLines(context) }
+    }
+    val account = remember { prefs.activeAccount() }
+    val header = remember(regState, simLines) {
+        buildString {
+            appendLine("Dristy Dialer diagnostics")
+            appendLine("App: 1.4.0 • Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
+            appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL}")
+            appendLine("Default dialer: ${SimCalls.isDefaultDialer(context)}")
+            appendLine("SIP state: $regState ${Sip.regMessage.value}")
+            appendLine(
+                "Active SIP: " + (account?.let {
+                    "${it.username}@${it.host}:${it.port}/${it.transport} codec=${it.codec}"
+                } ?: "none")
+            )
+            appendLine(
+                "SIMs: " + simLines.joinToString { "${it.label} ${it.carrier} ${it.number}" }
+                    .ifBlank { "none detected / permission missing" }
+            )
+            appendLine("Developed By: Sojib Khan")
+            appendLine("---- log ----")
+        }
+    }
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 8.dp)) {
+            Box(
+                Modifier.size(40.dp).clip(CircleShape).clickable { onBack() },
+                contentAlignment = Alignment.Center
+            ) { Icon(Icons.Filled.ArrowBack, "Back", tint = Gold) }
+            Text("Diagnostic Logs", fontWeight = FontWeight.Bold, fontSize = 20.sp)
+        }
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                header.trim(), fontSize = 12.sp,
+                modifier = Modifier.padding(14.dp)
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("diagnostics", Diag.snapshotText(header)))
+                Toast.makeText(context, "Diagnostics copied", Toast.LENGTH_SHORT).show()
+            }, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Filled.ContentCopy, null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.size(6.dp)); Text("Copy")
+            }
+            Button(onClick = {
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "Dristy Dialer diagnostics")
+                    putExtra(Intent.EXTRA_TEXT, Diag.snapshotText(header))
+                }
+                runCatching { context.startActivity(Intent.createChooser(send, "Share diagnostics")) }
+            }, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Filled.Share, null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.size(6.dp)); Text("Share")
+            }
+            TextButton(onClick = { Diag.clear() }) {
+                Icon(Icons.Filled.Delete, null, tint = MissedRed, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.size(4.dp)); Text("Clear", color = MissedRed)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        LazyColumn(
+            Modifier.fillMaxSize().clip(RoundedCornerShape(18.dp))
+                .background(Color(0xFF0A1628)).padding(12.dp)
+        ) {
+            if (logLines.isEmpty()) {
+                item { Text("কোনো log নাই এখনো।", color = Color(0xFFF5EFE0), fontSize = 12.sp) }
+            }
+            items(logLines.reversed()) { line ->
+                Text(
+                    line, color = Color(0xFFF5EFE0), fontSize = 11.sp,
+                    modifier = Modifier.padding(vertical = 2.dp)
+                )
             }
         }
     }
@@ -675,7 +1137,9 @@ fun BalancesTab(prefs: Prefs, onAccountsChanged: () -> Unit) {
     fun refresh(account: SipAccount) {
         refreshingId = account.id
         scope.launch {
+            Diag.log("balance", "Checking balance for ${account.username}@${account.host}")
             val bal = BalanceFetcher.fetch(account)
+            Diag.log("balance", if (bal != null) "Balance fetched: $bal" else "Balance fetch failed")
             refreshingId = null
             if (bal != null) {
                 save(accounts.map {
@@ -1015,7 +1479,11 @@ fun RecordingsTab() {
 /* ---------------- Settings ---------------- */
 
 @Composable
-fun SettingsTab(prefs: Prefs, themeMode: Int, onTheme: (Int) -> Unit, onOpenAccounts: () -> Unit, onAccountsChanged: () -> Unit) {
+fun SettingsTab(
+    prefs: Prefs, themeMode: Int, onTheme: (Int) -> Unit,
+    onOpenAccounts: () -> Unit, onOpenDiagnostics: () -> Unit,
+    onAccountsChanged: () -> Unit
+) {
     val context = LocalContext.current
     var ask by remember { mutableStateOf(prefs.askBeforeCall) }
     var defaultSip by remember { mutableStateOf(prefs.defaultSip) }
@@ -1125,6 +1593,62 @@ fun SettingsTab(prefs: Prefs, themeMode: Int, onTheme: (Int) -> Unit, onOpenAcco
             }
         }
         item {
+            var simLines by remember { mutableStateOf<List<SimLine>>(emptyList()) }
+            LaunchedEffect(Unit) {
+                simLines = withContext(Dispatchers.IO) { loadSimLines(context) }
+            }
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("SIM Cards", fontWeight = FontWeight.Bold)
+                    if (simLines.isEmpty()) {
+                        Text(
+                            "SIM তথ্য পাওয়া যায়নি — Phone permission দেওয়া আছে কিনা দেখ। কল করার সময় SIM1/SIM2 বেছে নেওয়া যাবে।",
+                            color = Color.Gray, fontSize = 12.sp
+                        )
+                    } else {
+                        simLines.forEach { line ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.SimCard, null, tint = Gold, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.size(10.dp))
+                                Column {
+                                    Text(
+                                        line.label + if (line.carrier.isNotBlank()) " • ${line.carrier}" else "",
+                                        fontWeight = FontWeight.SemiBold, fontSize = 14.sp
+                                    )
+                                    if (line.number.isNotBlank())
+                                        Text(line.number, color = Color.Gray, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.BugReport, null, tint = Gold)
+                        Spacer(Modifier.size(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Diagnostic Logs", fontWeight = FontWeight.Bold)
+                            Text(
+                                "SIP registration, call আর balance-এর log — সমস্যা হলে copy/share করে পাঠানো যাবে। Password log-এ থাকে না।",
+                                color = Color.Gray, fontSize = 12.sp
+                            )
+                        }
+                    }
+                    Button(onClick = onOpenDiagnostics) { Text("Open Diagnostic Logs") }
+                }
+            }
+        }
+        item {
             Text(
                 "Dristy Dialer • SIM + SIP • সম্পূর্ণ ফ্রি, কোনো বিজ্ঞাপন নাই\nby CodeCloud.BD\nCodecs: G.729, Opus, G.711, GSM, Speex, iLBC\nDeveloped By: Sojib Khan",
                 color = Color.Gray, fontSize = 12.sp, textAlign = TextAlign.Center,
@@ -1169,7 +1693,7 @@ fun CallActionButton(
     label: String, active: Boolean, danger: Boolean = false,
     icon: @Composable () -> Unit, onClick: () -> Unit
 ) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(64.dp)) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(58.dp)) {
         Box(
             Modifier.size(56.dp).clip(CircleShape)
                 .background(
@@ -1204,7 +1728,9 @@ fun InCallLayout(
     onAnswer: () -> Unit,
     onHangup: () -> Unit,
     isSip: Boolean = false,
-    autoRecord: Boolean = false
+    autoRecord: Boolean = false,
+    video: Boolean = false,
+    onVideoToggle: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var showKeypad by remember { mutableStateOf(false) }
@@ -1235,8 +1761,37 @@ fun InCallLayout(
                 .padding(horizontal = 14.dp, vertical = 6.dp)
         ) { Text(pillText, color = Gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
         Spacer(Modifier.height(28.dp))
-        Avatar(number, 104)
-        Spacer(Modifier.height(16.dp))
+        if (isSip && video) {
+            // Remote video fills the card; local preview floats bottom-end.
+            Box(
+                Modifier.fillMaxWidth().height(320.dp).clip(RoundedCornerShape(24.dp))
+                    .background(Color.Black)
+            ) {
+                AndroidView(
+                    factory = { ctx ->
+                        SurfaceView(ctx).also { Sip.setNativeVideoWindow(it) }
+                    },
+                    onRelease = { Sip.setNativeVideoWindow(null); Sip.setPreviewWindow(null) },
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    Modifier.align(Alignment.BottomEnd).padding(12.dp)
+                        .size(width = 96.dp, height = 128.dp)
+                        .clip(RoundedCornerShape(16.dp)).background(Navy)
+                ) {
+                    AndroidView(
+                        factory = { ctx ->
+SurfaceView(ctx).also { Sip.setPreviewWindow(it) }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+        } else {
+            Avatar(number, 104)
+            Spacer(Modifier.height(16.dp))
+        }
         Text(number, fontSize = 27.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         Spacer(Modifier.height(6.dp))
         Text(statusLine, color = Blue, fontSize = 16.sp)
@@ -1281,6 +1836,14 @@ fun InCallLayout(
                     Icon(if (onHold) Icons.Filled.PlayArrow else Icons.Filled.Pause, null,
                         tint = if (onHold) Color.White else MaterialTheme.colorScheme.onSurface)
                 }) { onHoldToggle() }
+                if (isSip) {
+                    CallActionButton(if (video) "Video" else "Video Off", video, icon = {
+                        Icon(
+                            if (video) Icons.Filled.Videocam else Icons.Filled.VideocamOff, null,
+                            tint = if (video) Color.White else MaterialTheme.colorScheme.onSurface
+                        )
+                    }) { onVideoToggle() }
+                }
                 CallActionButton("Record", recording, danger = recording, icon = {
                     Icon(Icons.Filled.FiberManualRecord, null, tint = MissedRed)
                 }) {
@@ -1339,7 +1902,8 @@ fun SipCallScreen(callUi: CallUi, prefs: Prefs) {
             callUi.connected -> String.format(Locale.ENGLISH, "%02d:%02d", seconds / 60, seconds % 60)
             else -> "Calling via SIP…"
         },
-        pillText = "SIP • Direct UDP (${Sip.codecLabel()}) • unencrypted",
+        pillText = if (callUi.video) "SIP Video • ${Sip.codecLabel()}"
+            else "SIP • Direct UDP (${Sip.codecLabel()}) • unencrypted",
         incoming = callUi.incoming, connected = callUi.connected,
         muted = muted, speaker = speaker, onHold = onHold,
         onMute = { muted = !muted; Sip.setMic(!muted) },
@@ -1352,7 +1916,12 @@ fun SipCallScreen(callUi: CallUi, prefs: Prefs) {
         onDtmf = { Sip.sendDtmf(it) },
         onAnswer = { Sip.answer(context) },
         onHangup = { Sip.hangup() },
-        isSip = true, autoRecord = prefs.callRecording
+        isSip = true, autoRecord = prefs.callRecording,
+        video = callUi.video,
+        onVideoToggle = {
+            if (!Sip.setVideoEnabled(!callUi.video))
+                Toast.makeText(context, "Video toggle হয়নি", Toast.LENGTH_SHORT).show()
+        }
     )
 }
 
