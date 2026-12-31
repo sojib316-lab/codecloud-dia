@@ -45,7 +45,8 @@ android {
     // Legacy files from the previous attempt stay in the repo but are excluded.
     sourceSets {
         getByName("main") {
-            java.srcDirs("src/main/kotlin")
+            java.setSrcDirs(listOf("src/main/kotlin"))
+            kotlin.setSrcDirs(listOf("src/main/kotlin"))
             manifest.srcFile("src/main/AndroidManifest2.xml")
         }
     }
